@@ -1,0 +1,250 @@
+    public void nhapExcelThuoc() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Chọn file Excel danh sách thuốc");
+        chooser.setFileFilter(new FileNameExtensionFilter("Excel (.xlsx)", "xlsx"));
+
+        int kq = chooser.showOpenDialog(view);
+        if (kq != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File file = chooser.getSelectedFile();
+        if (file == null || !file.exists()) {
+            showError("File không hợp lệ hoặc không tồn tại!");
+            return;
+        }
+
+        List<String> danhSachLoi = new ArrayList<>();
+        int soDongThanhCong = 0;
+        int soDongLoi = 0;
+
+        try (FileInputStream fis = new FileInputStream(file);
+             Workbook workbook = new XSSFWorkbook(fis)) {
+
+            Sheet sheet = workbook.getSheetAt(0);
+            if (sheet == null) {
+                showError("File Excel rỗng hoặc không có sheet!");
+                return;
+            }
+
+            final int offset = 0;
+
+            for (int rowIndex = 1; rowIndex <= sheet.getLastRowNum(); rowIndex++) {
+                Row row = sheet.getRow(rowIndex);
+                if (row == null) continue;
+
+                String maThuocExcel   = layChuoiTuO(row, offset + 1).trim();
+                String maNhomThuoc    = layChuoiTuO(row, offset + 2).trim();
+                String maViTriKe      = layChuoiTuO(row, offset + 3).trim();
+                String tenThuoc       = layChuoiTuO(row, offset + 4).trim();
+                String hoatChat       = layChuoiTuO(row, offset + 5).trim();
+                String hamLuong       = layChuoiTuO(row, offset + 6).trim();
+                String dangBaoChe     = layChuoiTuO(row, offset + 7).trim();
+                String quyCachDongGoi = layChuoiTuO(row, offset + 8).trim();
+                String soDangKy       = layChuoiTuO(row, offset + 9).trim();
+                String maNhaSX        = layChuoiTuO(row, offset + 10).trim();
+                String soLo           = layChuoiTuO(row, offset + 11).trim();
+
+                Cell cellHanSuDung    = row.getCell(offset + 12);
+                String hanSuDungStr   = layChuoiTuO(row, offset + 12).trim();
+                LocalDate hanSuDung   = parseNgayExcelThuoc(cellHanSuDung, hanSuDungStr);
+
+                String maDonViTinh    = layChuoiTuO(row, offset + 13).trim();
+                Integer soLuong       = laySoNguyenTuO(row, offset + 14);
+                Double giaNhap        = laySoThucTuO(row, offset + 15);
+                Double giaBan         = laySoThucTuO(row, offset + 16);
+
+                // Bỏ qua dòng trống (tất cả các trường quan trọng đều rỗng)
+                if (tenThuoc.isEmpty() && hoatChat.isEmpty() && soDangKy.isEmpty() && soLo.isEmpty()) {
+                    continue;
+                }
+
+                Thuoc t = new Thuoc();
+
+                // ✅ XỬ LÝ MÃ THUỐC: Tự động sinh nếu không có hoặc không hợp lệ
+                String maInsert;
+                try {
+                    if (maThuocExcel.isEmpty()) {
+                        // Trường hợp 1: Không có mã -> tự động sinh mã mới
+                        maInsert = thuocDAO.taoMaThuocTuDong();
+                    } else {
+                        // Trường hợp 2: Có mã -> kiểm tra định dạng
+                        if (!isMaThuocHopLeFormatTH(maThuocExcel)) {
+                            // Mã không đúng định dạng -> sinh mã mới và cảnh báo
+                            maInsert = thuocDAO.taoMaThuocTuDong();
+                            danhSachLoi.add("Hàng " + (rowIndex + 1) + ": Mã thuốc '" + maThuocExcel + 
+                                          "' không đúng định dạng TH########. Đã tự động sinh mã mới: " + maInsert);
+                        } else {
+                            // Mã đúng định dạng -> kiểm tra trùng
+                            if (thuocDAO.kiemTraMaTonTai(maThuocExcel)) {
+                                // Mã đã tồn tại -> sinh mã mới và cảnh báo
+                                maInsert = thuocDAO.taoMaThuocTuDong();
+                                danhSachLoi.add("Hàng " + (rowIndex + 1) + ": Mã thuốc '" + maThuocExcel + 
+                                              "' đã tồn tại. Đã tự động sinh mã mới: " + maInsert);
+                            } else {
+                                // Mã hợp lệ và chưa tồn tại -> sử dụng mã từ Excel
+                                maInsert = maThuocExcel;
+                            }
+                        }
+                    }
+                } catch (SQLException sqlEx) {
+                    // Lỗi khi sinh mã tự động -> báo lỗi và bỏ qua dòng này
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ": Lỗi tạo mã thuốc tự động - " + sqlEx.getMessage());
+                    soDongLoi++;
+                    continue;
+                }
+
+                t.setMa(maInsert);
+
+                // Xử lý các trường khác
+                if (!maNhomThuoc.isEmpty()) {
+                    NhomThuoc nhom = new NhomThuoc();
+                    nhom.setMa(maNhomThuoc);
+                    t.setNhomThuoc(nhom);
+                } else {
+                    t.setNhomThuoc(null);
+                }
+
+                if (!maViTriKe.isEmpty()) {
+                    ViTriKe vtk = new ViTriKe();
+                    vtk.setMa(maViTriKe);
+                    t.setViTriKe(vtk);
+                } else {
+                    t.setViTriKe(null);
+                }
+
+                t.setTenThuoc(tenThuoc);
+                t.setHoatChat(hoatChat);
+                t.setHamLuong(hamLuong);
+                t.setDangBaoChe(dangBaoChe);
+                t.setQuyCachDongGoi(quyCachDongGoi);
+                t.setSoDangKy(soDangKy);
+
+                if (!maNhaSX.isEmpty()) {
+                    NhaSanXuat nsx = new NhaSanXuat();
+                    nsx.setMa(maNhaSX);
+                    t.setNhaSanXuat(nsx);
+                } else {
+                    t.setNhaSanXuat(null);
+                }
+
+                t.setSoLo(soLo);
+                t.setHanSuDung(hanSuDung);
+
+                if (!maDonViTinh.isEmpty()) {
+                    DonViTinh dvt = new DonViTinh();
+                    dvt.setMa(maDonViTinh);
+                    t.setDonViTinh(dvt);
+                } else {
+                    t.setDonViTinh(null);
+                }
+
+                t.setSoLuong(soLuong != null ? soLuong : -1);
+                t.setGiaNhap(giaNhap != null ? giaNhap : -1);
+                t.setGiaBan(giaBan != null ? giaBan : -1);
+
+                // VALIDATION
+                if (tenThuoc.isEmpty()) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Tên thuốc': không được để trống");
+                    soDongLoi++;
+                    continue;
+                }
+
+                if (hoatChat.isEmpty()) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Hoạt chất': không được để trống");
+                    soDongLoi++;
+                    continue;
+                }
+
+                if (hanSuDung == null) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Hạn sử dụng': không đọc được");
+                    soDongLoi++;
+                    continue;
+                } else {
+                    LocalDate minValid = LocalDate.now().plusDays(90);
+                    if (hanSuDung.isBefore(minValid)) {
+                        danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Hạn sử dụng': phải còn ít nhất 90 ngày");
+                        soDongLoi++;
+                        continue;
+                    }
+                }
+
+                if (t.getDonViTinh() == null || t.getDonViTinh().getMa() == null || t.getDonViTinh().getMa().isEmpty()) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Đơn vị tính': chưa có mã");
+                    soDongLoi++;
+                    continue;
+                }
+
+                if (t.getSoLuong() <= 0) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Số lượng': phải > 0");
+                    soDongLoi++;
+                    continue;
+                }
+
+                if (t.getGiaNhap() < 0 || t.getGiaBan() < 0) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Giá': không hợp lệ");
+                    soDongLoi++;
+                    continue;
+                }
+
+                if (soLo.isEmpty() || soDangKy.isEmpty()) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Số lô/Số ĐK': không được trống");
+                    soDongLoi++;
+                    continue;
+                }
+
+                if (t.getNhaSanXuat() == null || t.getNhaSanXuat().getMa() == null || t.getNhaSanXuat().getMa().isEmpty()) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Nhà SX': chưa có mã");
+                    soDongLoi++;
+                    continue;
+                }
+
+                if (t.getNhomThuoc() == null || t.getNhomThuoc().getMa() == null || t.getNhomThuoc().getMa().isEmpty()) {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ", 'Nhóm thuốc': chưa có mã");
+                    soDongLoi++;
+                    continue;
+                }
+
+                // Thêm vào database
+                boolean ok = thuocDAO.themThuoc(t);
+                if (ok) {
+                    soDongThanhCong++;
+                } else {
+                    danhSachLoi.add("Hàng " + (rowIndex + 1) + ": LỖI khi lưu vào database");
+                    soDongLoi++;
+                }
+            }
+
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            showError("Lỗi đọc file Excel thuốc: " + ex.getMessage());
+            return;
+        }
+
+        // Refresh bảng
+        try {
+            taiDuLieuLenBang(dangXemDaXoa);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+
+        // Hiển thị kết quả
+        if (soDongLoi == 0) {
+            showInfo("✅ Nhập thành công " + soDongThanhCong + " dòng thuốc từ Excel!");
+        } else {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Import hoàn tất.\n")
+                    .append("✔ Thành công: ").append(soDongThanhCong).append(" dòng\n")
+                    .append("✘ Cảnh báo/Lỗi: ").append(danhSachLoi.size()).append(" dòng\n\n");
+
+            int gioiHan = Math.min(danhSachLoi.size(), 15);
+            for (int i = 0; i < gioiHan; i++) {
+                sb.append("- ").append(danhSachLoi.get(i)).append("\n");
+            }
+            if (danhSachLoi.size() > gioiHan) {
+                sb.append("... còn ").append(danhSachLoi.size() - gioiHan).append(" thông báo nữa");
+            }
+
+            showWarning(sb.toString());
+        }
+    }
